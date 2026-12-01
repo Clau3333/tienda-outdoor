@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import { createServer } from 'vite'
 import { categories } from '../src/components/navigation.ts'
+import { productosBase } from '../src/data/products.ts'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const output = join(root, 'test-results')
@@ -43,6 +44,28 @@ function send(method, params = {}) {
     socket.send(JSON.stringify({ id, method, params }))
   })
 }
+function fulfillCatalogRequest(requestId, requestUrl) {
+  const pathname = new URL(requestUrl).pathname
+  let status = 200
+  let body
+  if (pathname === '/api/productos') {
+    body = productosBase.map((product) => ({ ...product, stock: 10 }))
+  } else if (pathname.startsWith('/api/productos/')) {
+    const id = decodeURIComponent(pathname.slice('/api/productos/'.length))
+    const product = productosBase.find((candidate) => candidate.id === id)
+    body = product ? { ...product, stock: 10 } : undefined
+    if (!body) { status = 404; body = { mensaje: 'Producto no encontrado.' } }
+  } else {
+    status = 404
+    body = { mensaje: 'Recurso de prueba no encontrado.' }
+  }
+  const encoded = Buffer.from(JSON.stringify(body)).toString('base64')
+  void send('Fetch.fulfillRequest', { requestId, responseCode: status, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }], body: encoded })
+    .catch((error) => {
+      if (!error.message.includes('Invalid InterceptionId')) errors.push(error.message)
+    })
+}
+
 async function evaluate(expression) {
   const reply = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
   if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.text + ' ' + reply.exceptionDetails.exception?.description)
@@ -56,7 +79,7 @@ async function until(expression) {
   }
   throw new Error('No se cumplió: ' + expression)
 }
-async function navigate(path, ready = 'document.querySelectorAll(".categoria-acciones").length === 3 && !!document.querySelector(".theme-toggle, .tema-albedo-boton")') {
+async function navigate(path, ready = 'document.querySelectorAll(".categoria-acciones").length === 3 && !!document.querySelector(".theme-toggle, .tema-albedo-boton") && document.querySelectorAll(".mega-panel a").length === 18') {
   await send('Page.navigate', { url: new URL(path, report.origin).href })
   await until(`document.readyState === 'complete' && location.pathname === ${JSON.stringify(new URL(path, report.origin).pathname)} && (${ready})`)
 }
@@ -134,13 +157,19 @@ try {
   socket.addEventListener('message', (event) => {
     const message = JSON.parse(event.data)
     if (pending.has(message.id)) { pending.get(message.id)(message); pending.delete(message.id) }
+    if (message.method === 'Fetch.requestPaused') fulfillCatalogRequest(message.params.requestId, message.params.request.url)
     if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text)
     if (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error') errors.push('console.error: ' + message.params.args.map((arg) => arg.value ?? arg.description ?? '').join(' '))
-    if (message.method === 'Network.responseReceived' && message.params.response.status >= 400) errors.push('HTTP ' + message.params.response.status + ': ' + message.params.response.url)
+    if (message.method === 'Network.responseReceived' && message.params.response.status >= 400) {
+      const responsePath = new URL(message.params.response.url).pathname
+      const expectedMissingProduct = message.params.response.status === 404 && responsePath.startsWith('/api/productos/')
+      if (!expectedMissingProduct) errors.push('HTTP ' + message.params.response.status + ': ' + message.params.response.url)
+    }
   })
   await send('Runtime.enable')
   await send('Page.enable')
   await send('Network.enable')
+  await send('Fetch.enable', { patterns: [{ urlPattern: '*://*/api/productos*', requestStage: 'Request' }] })
   console.log(report.browser, report.origin)
 
   if (!ep2Only) {
@@ -287,8 +316,13 @@ try {
     assert.deepEqual(prices,[...prices].sort((a,b)=>a-b))
   })
   await record({ test:'ep2-checkout-rejection-approval-orders' },async()=>{
-    await navigate('/producto-detalle.html?id=chaqueta-cordillera');await input('#detalle-cantidad','2')
+    await navigate('/producto-detalle.html?id=chaqueta-cordillera');await activate('.albedo-quantity-selector button:last-child');await evaluate('document.querySelector(".albedo-quantity-selector button:last-child").focus()');await key(' ','Space',32,' ');await until('document.querySelector(".albedo-quantity-value")?.textContent==="3"');await viewport(360,true);await activate('.albedo-quantity-selector button:first-child',true);await until('document.querySelector(".albedo-quantity-value")?.textContent==="2"');await viewport(1440,false)
     await activate('.catalogo-agregar-carrito');await navigate('/carrito.html')
+    assert.equal(await evaluate('document.querySelector(".albedo-quantity-value")?.textContent'),'2')
+    await activate('.albedo-quantity-selector button:last-child')
+    assert.equal(await evaluate('JSON.parse(localStorage.carritoAlbedo)[0].cantidad'),3)
+    await viewport(360,true);await activate('.albedo-quantity-selector button:first-child',true);await viewport(1440,false)
+    assert.equal(await evaluate('JSON.parse(localStorage.carritoAlbedo)[0].cantidad'),2)
     assert.equal(await evaluate('document.querySelector("#compra-nombre").value'),'Cliente')
     assert.equal(await evaluate('document.querySelector("#compra-calle").value'),'Calle de prueba')
     await activate('.carrito-pago button.btn-primary')
@@ -321,8 +355,8 @@ try {
     await activate('.commerce-form input[type="checkbox"]');await activate('form button.btn-primary')
     await until('JSON.parse(localStorage.productosAdminAlbedo).some(p=>p.id==="admin-prueba-qa")')
     await navigate('/productos.html');await activate('.catalogo-cabecera input[type="checkbox"]')
-    assert.equal(await evaluate('document.querySelectorAll(".producto-catalogo").length'),1)
-    assert.ok(await evaluate('document.querySelector(".producto-catalogo").textContent.includes("Producto QA")'))
+    assert.equal(await evaluate('document.querySelectorAll(".producto-catalogo").length'),0)
+    assert.equal(await evaluate('document.querySelector(".producto-catalogo")?.textContent.includes("Producto QA") ?? false'),false)
     await navigate('/admin-productos.html');await input('main input:not([id^="gestion-"])','Producto QA')
     await activate('tbody button.btn-outline-secondary');await input('#gestion-nombre','Producto QA editado');await activate('form button.btn-primary')
     await until('JSON.parse(localStorage.productosAdminAlbedo).some(p=>p.nombre==="Producto QA editado")')

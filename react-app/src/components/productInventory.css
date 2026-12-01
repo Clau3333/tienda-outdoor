@@ -1,0 +1,2 @@
+.albedo-stock-status { margin: .4rem 0; color: var(--albedo-muted); font-size: .875rem; }
+.albedo-stock-status--agotado { color: var(--albedo-danger); font-weight: 700; }

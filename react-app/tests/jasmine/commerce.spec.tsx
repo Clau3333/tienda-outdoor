@@ -64,11 +64,30 @@ describe('EP2: entrega, permisos y pedidos', () => {
 
 describe('EP2: renderizado, props, eventos y condiciones React', () => {
   let container: HTMLDivElement, root: Root
-  beforeEach(() => { container = document.createElement('div'); document.body.append(container); root = createRoot(container) })
-  afterEach(() => { act(() => root.unmount()); container.remove() })
-  it('EP2-12 ficha por ID renderiza nombre real y enlace React', () => { act(() => root.render(<MemoryRouter initialEntries={['/producto-detalle.html?id=chaqueta-cordillera']}><ProductoDetalle /></MemoryRouter>)); expect(container.querySelector('h1')!.textContent).toBe('Chaqueta Cordillera'); expect(container.querySelector('#detalleImagen')).not.toBeNull() })
-  it('EP2-13 ID inexistente muestra error y acceso al catálogo', () => { act(() => root.render(<MemoryRouter initialEntries={['/producto-detalle.html?id=inexistente']}><ProductoDetalle /></MemoryRouter>)); expect(container.textContent).toContain('Producto no encontrado'); expect(container.querySelector('a')!.href).toContain('/productos.html') })
+  beforeEach(() => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+    spyOn(globalThis, 'fetch').and.callFake((input: RequestInfo | URL) => {
+      const url = String(input)
+      const product = productosBase.find((candidate) => url.endsWith('/' + candidate.id))
+      return Promise.resolve(product
+        ? new Response(JSON.stringify(product), { status: 200, headers: { 'Content-Type': 'application/json' } })
+        : new Response(JSON.stringify({ mensaje: 'Producto no encontrado' }), { status: 404, headers: { 'Content-Type': 'application/json' } }))
+    })
+    container = document.createElement('div'); document.body.append(container); root = createRoot(container)
+  })
+  afterEach(() => { act(() => root.unmount()); container.remove(); Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT') })
+  it('EP2-12 ficha por ID renderiza nombre real y enlace React', async () => { act(() => root.render(<MemoryRouter initialEntries={['/producto-detalle.html?id=chaqueta-cordillera']}><ProductoDetalle /></MemoryRouter>)); await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) }); expect(container.querySelector('h1')!.textContent).toBe('Chaqueta Cordillera'); expect(container.querySelector('#detalleImagen')).not.toBeNull() })
+  it('EP2-13 ID inexistente muestra error y acceso al catálogo', async () => { act(() => root.render(<MemoryRouter initialEntries={['/producto-detalle.html?id=inexistente']}><ProductoDetalle /></MemoryRouter>)); await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) }); expect(container.textContent).toContain('Producto no encontrado'); expect(container.querySelector('a')!.href).toContain('/productos.html') })
   it('EP2-14 props de entrega condicionan la dirección y ejecutan callback', () => { const onChange = jasmine.createSpy('onChange'); act(() => root.render(<DeliveryForm value={{ ...emptyDelivery, metodo: 'retiro' }} onChange={onChange} disabled={false} />)); expect(container.querySelector('#compra-calle')).toBeNull(); act(() => { const select = container.querySelector<HTMLSelectElement>('#compra-metodo')!; select.value = 'domicilio'; select.dispatchEvent(new Event('change', { bubbles: true })) }); expect(onChange).toHaveBeenCalledWith(jasmine.objectContaining({ metodo: 'domicilio' })) })
-  it('EP2-15 evento de compra usa producto y actualiza estado visible', () => { const onAdd = jasmine.createSpy('onAdd'); act(() => root.render(<ProductCard product={productosBase[0]} onAdd={onAdd} />)); act(() => container.querySelector<HTMLButtonElement>('.catalogo-agregar-carrito')!.click()); expect(onAdd).toHaveBeenCalledWith(jasmine.objectContaining({ id: productosBase[0].id, precio: productosBase[0].precio })); expect(container.textContent).toContain('Añadido') })
+  it('EP2-15 evento de compra usa producto y actualiza estado visible', () => { const onAdd = jasmine.createSpy('onAdd'); act(() => root.render(<ProductCard product={{ ...productosBase[0], stock: 10 }} onAdd={onAdd} />)); act(() => container.querySelector<HTMLButtonElement>('.catalogo-agregar-carrito')!.click()); expect(onAdd).toHaveBeenCalledWith(jasmine.objectContaining({ id: productosBase[0].id, precio: productosBase[0].precio }), 10); expect(container.textContent).toContain('Añadido') })
+  it('EP2-18 stock agotado se informa y bloquea agregar al carrito', () => {
+    const onAdd = jasmine.createSpy('onAdd')
+    act(() => root.render(<ProductCard product={{ ...productosBase[0], stock: 0 }} onAdd={onAdd} />))
+    const addButton = container.querySelector<HTMLButtonElement>('.catalogo-agregar-carrito')!
+    expect(container.textContent).toContain('Agotado')
+    expect(addButton.disabled).toBeTrue()
+    act(() => addButton.click())
+    expect(onAdd).not.toHaveBeenCalled()
+  })
   it('EP2-17 una ruta con nombre heredado de Object no provoca una excepción', () => { act(() => root.render(<MemoryRouter initialEntries={['/constructor.html']}><Contenido /></MemoryRouter>)); expect(container.textContent).toContain('Página no encontrada') })
 })

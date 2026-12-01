@@ -5,12 +5,14 @@ import TextField from '../../src/components/ui/TextField'
 import { MemoryRouter } from 'react-router-dom'
 import Navbar from '../../src/components/Navbar'
 import { categories } from '../../src/components/navigation'
+import { productosBase } from '../../src/data/products'
 
 describe('Componentes React: interacción y accesibilidad en Chrome', () => {
   let container: HTMLDivElement
   let root: Root
   beforeEach(() => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+    spyOn(globalThis, 'fetch').and.callFake(() => Promise.resolve(new Response(JSON.stringify(productosBase), { status: 200, headers: { 'Content-Type': 'application/json' } })))
     container = document.createElement('div')
     document.body.append(container)
     root = createRoot(container)
@@ -40,11 +42,14 @@ describe('Componentes React: interacción y accesibilidad en Chrome', () => {
 
   const categoryButtons = () => Array.from(container.querySelectorAll<HTMLButtonElement>('.categoria-acciones'))
   const panels = () => Array.from(container.querySelectorAll<HTMLDivElement>('.mega-panel'))
-  function mountMenu() {
-    act(() => root.render(<MemoryRouter><Navbar /></MemoryRouter>))
+  async function mountMenu() {
+    await act(async () => {
+      root.render(<MemoryRouter><Navbar /></MemoryRouter>)
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
   }
-  it('MEN-01 hover abre solo cinco productos de su categoría y conserva el clic de mouse', () => {
-    mountMenu()
+  it('MEN-01 mouse hover opens products returned by the API', async () => {
+    await mountMenu()
     for (const [index, category] of categories.entries()) {
       const button = categoryButtons()[index]
       act(() => button.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
@@ -65,8 +70,8 @@ describe('Componentes React: interacción y accesibilidad en Chrome', () => {
     }
     expect(container.querySelector('.categoria-toggle')).toBeNull()
   })
-  it('MEN-02 touch alterna sin depender del hover y al cambiar deja un único panel', () => {
-    mountMenu()
+  it('MEN-02 touch toggles the category menu', async () => {
+    await mountMenu()
     for (const button of categoryButtons()) {
       act(() => button.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'touch' })))
       expect(panels().every((panel) => panel.hidden)).toBeTrue()
@@ -76,8 +81,8 @@ describe('Componentes React: interacción y accesibilidad en Chrome', () => {
       expect(panels().every((panel) => panel.hidden)).toBeTrue()
     }
   })
-  it('MEN-03 Escape devuelve el foco al disparador y cierra incluso con el puntero sobre él', () => {
-    mountMenu()
+  it('MEN-03 Escape closes and restores focus', async () => {
+    await mountMenu()
     act(() => categoryButtons()[1].click())
     act(() => panels()[1].querySelector<HTMLAnchorElement>('a')!.focus())
     act(() => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
@@ -85,8 +90,8 @@ describe('Componentes React: interacción y accesibilidad en Chrome', () => {
     expect(panels().every((panel) => panel.hidden)).toBeTrue()
     expect(categoryButtons()[1].getAttribute('aria-expanded')).toBe('false')
   })
-  it('MEN-04 foco interno conserva apertura; salir con foco o pointerdown exterior cierra', () => {
-    mountMenu()
+  it('MEN-04 focus and outside pointer close the menu', async () => {
+    await mountMenu()
     act(() => categoryButtons()[0].click())
     act(() => panels()[0].querySelector<HTMLAnchorElement>('a')!.focus())
     expect(panels()[0].hidden).toBeFalse()

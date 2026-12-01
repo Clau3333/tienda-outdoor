@@ -58,7 +58,7 @@ export function createCartRepository(
   return {
     list,
 
-    add(item: CartItem) {
+    add(item: CartItem, stockLimit?: number) {
       if (!Number.isSafeInteger(item.cantidad) || item.cantidad < 1 ||
         typeof item.id !== 'string' || !item.id || typeof item.nombre !== 'string' || typeof item.imagen !== 'string' ||
         typeof item.color !== 'string' || !Number.isFinite(item.precio) || item.precio < 0) {
@@ -66,6 +66,12 @@ export function createCartRepository(
       }
 
       const cart = list()
+      if (stockLimit !== undefined) {
+        const inCart = cart.reduce((sum, row) => sum + (row.id === item.id ? row.cantidad : 0), 0)
+        if (!Number.isSafeInteger(stockLimit) || stockLimit < 0 || inCart + item.cantidad > stockLimit) {
+          throw new Error('Stock insuficiente para la cantidad solicitada.')
+        }
+      }
 
       const existing = cart.find(
         (product) =>
@@ -82,7 +88,7 @@ export function createCartRepository(
       save(cart)
     },
 
-    updateQuantity(id: string, color: string, cantidad: number) {
+    updateQuantity(id: string, color: string, cantidad: number, stockLimit?: number) {
       if (!Number.isSafeInteger(cantidad) || cantidad < 1) {
         throw new Error('Cantidad inválida')
       }
@@ -97,6 +103,12 @@ export function createCartRepository(
         throw new Error('Producto no encontrado en el carrito')
       }
 
+      if (stockLimit !== undefined && cantidad > product.cantidad) {
+        const otherUnits = cart.reduce((sum, row) => sum + (row.id === id ? row.cantidad : 0), 0) - product.cantidad
+        if (!Number.isSafeInteger(stockLimit) || stockLimit < 0 || otherUnits + cantidad > stockLimit) {
+          throw new Error('Stock insuficiente para la cantidad solicitada.')
+        }
+      }
       product.cantidad = cantidad
       save(cart)
     },

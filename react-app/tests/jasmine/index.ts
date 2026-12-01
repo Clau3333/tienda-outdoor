@@ -1,3 +1,7 @@
+import './productInventory.spec'
+import './productImageLightbox.spec'
+import './quantitySelector.spec'
+import './catalogApi.spec'
 import './products.spec'
 import './cart.spec'
 import './checkout.spec'

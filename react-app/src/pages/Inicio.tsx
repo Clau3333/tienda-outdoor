@@ -2,14 +2,18 @@
 import { Link } from 'react-router-dom'
 import { legacyBase } from '../components/navigation'
 import './Inicio.css'
-import { useProducts } from '../services/productStore'
+import { useCatalogProducts } from '../services/catalogApi'
 import { formatPrice, productImageUrl } from '../services/productSelection'
+import { useCart } from '../services/cartStore'
+import { productAvailability, unitsInCart } from '../services/productInventory'
+import '../components/productInventory.css'
 
 function Inicio() {
-  const { products } = useProducts()
+  const { products, loading, error, retry } = useCatalogProducts()
+  const { items: cartItems } = useCart()
   const destacados = ['chaqueta-cordillera', 'polar-sendero', 'pantalon-cumbre'].flatMap((id) => {
     const product = products.find((row) => row.id === id)
-    return product ? [{ ...product, precio: formatPrice(product.precio), enlace: '/producto-detalle.html?id=' + encodeURIComponent(id) }] : []
+    return product ? [{ ...product, precio: formatPrice(product.precio), enlace: '/producto-detalle.html?id=' + encodeURIComponent(id), availability: productAvailability(product.stock, unitsInCart(cartItems, id)) }] : []
   })
   return (
     <main className="inicio-react">
@@ -58,6 +62,9 @@ function Inicio() {
           </p>
         </div>
 
+        {loading && <p role="status" aria-live="polite">Cargando productos destacados…</p>}
+        {error && <div className="alert alert-danger" role="alert"><p>{error}</p><button type="button" className="btn btn-outline-secondary" onClick={retry}>Reintentar</button></div>}
+        {!loading && !error && products.length === 0 && <p role="status">El catálogo no contiene productos disponibles.</p>}
         <div className="productos-grid">
           {destacados.map((producto) => (
             <Link
@@ -84,6 +91,7 @@ function Inicio() {
                 <p className="catalogo-precio">
                   {producto.precio}
                 </p>
+                <p className={producto.availability.stock === 0 ? 'albedo-stock-status albedo-stock-status--agotado' : 'albedo-stock-status'} role="status">{producto.availability.label}</p>
 
                 <span>Ver detalle →</span>
               </div>

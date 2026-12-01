@@ -40,6 +40,14 @@ describe('Carrito: variantes, cantidades, totales y persistencia', () => {
       expect(mock.values.get(CART_KEY)).toBe(saved)
     }
   })
+  it('CAR-11 aplica el stock agregado entre variantes y permite reducir un carrito excedido', () => {
+    cart.add({ ...cartItem, cantidad: 2 })
+    cart.add({ ...cartItem, color: 'Naranja' })
+    expect(() => cart.add({ ...cartItem, color: 'Azul' }, 3)).toThrowError()
+    expect(() => cart.updateQuantity(cartItem.id, 'Naranja', 3, 3)).toThrowError()
+    cart.updateQuantity(cartItem.id, cartItem.color, 1, 3)
+    expect(cart.list()[0].cantidad).toBe(1)
+  })
   it('CAR-06 eliminar una variante conserva las demás y vaciar reinicia los totales', () => {
     cart.add(cartItem); cart.add({ ...cartItem, color: 'Naranja' })
     cart.remove(cartItem.id, cartItem.color)

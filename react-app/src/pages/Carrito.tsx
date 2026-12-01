@@ -6,6 +6,10 @@ import { formatPrice, productImageUrl } from '../services/productSelection'
 import type { CartItem } from '../services/cartRepository'
 import './Carrito.css'
 import DeliveryForm from '../components/DeliveryForm'
+import QuantitySelector from '../components/QuantitySelector'
+import { useCatalogProducts } from '../services/catalogApi'
+import { productAvailability, purchasableStock, unitsInCart } from '../services/productInventory'
+import '../components/productInventory.css'
 import { deliveryFor, emptyDelivery, validateDelivery } from '../services/commerceService'
 import { useSession } from '../services/sessionStore'
 
@@ -24,6 +28,16 @@ function CartContent() {
     try { return deliveryFor(localStorage, user) } catch { return { ...emptyDelivery } }
   })
   const { items, total, error: storageError } = useCart()
+  const { products, loading: stockLoading, error: stockError } = useCatalogProducts()
+  const stockFor = (id: string) => {
+    const product = products.find((row) => row.id === id)
+    return product ? purchasableStock(product.stock) : null
+  }
+  const maximumForRow = (item: CartItem) => {
+    const stock = stockFor(item.id)
+    if (stock === null) return item.cantidad
+    return Math.max(item.cantidad, stock - (unitsInCart(items, item.id) - item.cantidad))
+  }
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [result, setResult] = useState<PaymentResult>('aprobado')
@@ -42,17 +56,12 @@ function CartContent() {
       setError('No se pudo guardar el cambio. Se conserva el carrito anterior. Revisa el almacenamiento e inténtalo de nuevo.')
     }
   }
-  function quantity(item: CartItem, input: HTMLInputElement) {
-    const value = input.value
-    const number = Number(value)
-    if (!/^\d+$/.test(value) || !Number.isSafeInteger(number) || number < 1) {
-      input.value = String(item.cantidad)
+  function quantity(item: CartItem, amount: number) {
+    if (!Number.isSafeInteger(amount) || amount < 1) {
       setError('La cantidad debe ser un número entero mayor que cero. Se conservó la cantidad anterior.')
       return
     }
-    change(() => cartRepository.updateQuantity(item.id, item.color, number))
-    // También restaura el valor visible si localStorage rechaza la escritura.
-    input.value = String(cartState.getSnapshot().items.find((row) => row.id === item.id && row.color === item.color)?.cantidad ?? item.cantidad)
+    change(() => cartRepository.updateQuantity(item.id, item.color, amount, stockFor(item.id) ?? item.cantidad))
   }
   async function pay() {
     if (submitting.current || receipt) return
@@ -105,6 +114,8 @@ function CartContent() {
       {!items.length && !storageError && !receipt && <div className="alert alert-secondary" role="status">
         Tu carrito está vacío. <Link to="/productos.html">Ver productos</Link>
       </div>}
+      {items.length > 0 && stockLoading && <p role="status">Verificando disponibilidad del catálogo…</p>}
+      {items.length > 0 && stockError && <p role="alert">No se pudo verificar el stock: {stockError}</p>}
       {items.length > 0 && <>
         <div className="table-responsive">
           <table className="table align-middle carrito-tabla">
@@ -117,9 +128,12 @@ function CartContent() {
               </div></td>
               <td data-label="Color">{item.color || 'Sin especificar'}</td>
               <td data-label="Precio">{formatPrice(item.precio)}</td>
-              <td data-label="Cantidad"><input className="form-control carrito-input-cantidad" type="number" min={1} step={1}
-                value={item.cantidad} aria-label={`Cantidad de ${item.nombre}, ${item.color || 'sin color'}`}
-                disabled={busy || !!storageError || !!receipt} onChange={(event) => quantity(item, event.currentTarget)} /></td>
+              <td data-label="Cantidad"><div className="carrito-cantidad"><QuantitySelector value={item.cantidad}
+                label={`Cantidad de ${item.nombre}, ${item.color || 'sin color'}`} max={maximumForRow(item)}
+                disabled={busy || !!storageError || !!receipt} onChange={(amount) => quantity(item, amount)} />
+                <small className={stockFor(item.id) === 0 ? 'albedo-stock-status albedo-stock-status--agotado' : 'albedo-stock-status'} role="status">
+                  {productAvailability(products.find((row) => row.id === item.id)?.stock, unitsInCart(items, item.id)).label}
+                </small></div></td>
               <td data-label="Subtotal">{formatPrice(item.precio * item.cantidad)}</td>
               <td data-label="Acciones"><button type="button" className="btn btn-outline-danger btn-sm"
                 aria-label={`Eliminar ${item.nombre}, ${item.color || 'sin color'}`}

@@ -5,11 +5,11 @@ import { categoryMenuReducer, initialMenuState } from './categoryMenuState'
 import type { CategoryKey } from './navigation'
 import { categories } from './navigation'
 import { categoryDefinitions } from '../data/products'
-import { useProducts } from '../services/productStore'
+import { useCatalogProducts } from '../services/catalogApi'
 
 export default function Navbar() {
   const location = useLocation()
-  const { products } = useProducts()
+  const { products } = useCatalogProducts()
   const items = categories.map((category) => ({ ...category, products: products.filter((product) => product.categoria === categoryDefinitions.find((definition) => definition.anchor === category.anchor)?.nombre).map((product) => ({ id: product.id, name: product.nombre })) }))
   const [state, dispatch] = useReducer(categoryMenuReducer, location.key, initialMenuState)
   const menuId = useId()

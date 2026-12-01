@@ -1,0 +1,44 @@
+.albedo-quantity-selector {
+  display: inline-flex;
+  align-items: center;
+  gap: .125rem;
+  padding: .125rem;
+  border: 1px solid var(--albedo-divider);
+  border-radius: var(--albedo-radius);
+  color: var(--albedo-text);
+  background: var(--albedo-surface);
+}
+.albedo-quantity-button {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: calc(var(--albedo-radius) - 2px);
+  color: var(--albedo-text);
+  background: transparent;
+  font: inherit;
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.albedo-quantity-button:hover:not(:disabled) { background: var(--albedo-menu); }
+.albedo-quantity-button:active:not(:disabled) { color: #fff; background: var(--albedo-accent); }
+.albedo-quantity-button:disabled { color: var(--albedo-muted); cursor: not-allowed; }
+.albedo-quantity-button:focus-visible {
+  outline: 2px solid var(--albedo-focus);
+  outline-offset: 1px;
+  box-shadow: none;
+  position: relative;
+  z-index: 1;
+}
+.albedo-quantity-value {
+  min-width: 3ch;
+  color: var(--albedo-text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-align: center;
+}
