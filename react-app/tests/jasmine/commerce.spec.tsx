@@ -6,7 +6,7 @@ import { createStorageMock, cartItem } from './storageMock'
 import { registrationFixture } from './registrationFixture'
 import { createCartRepository } from '../../src/services/cartRepository'
 import { createCheckoutService, ORDERS_KEY } from '../../src/services/checkoutService'
-import { deliveryFor, emptyDelivery, validateDelivery, ordersFor, changeOrderStatus, saveManagedUser } from '../../src/services/commerceService'
+import { deliveryFor, emptyDelivery, validateDelivery, ordersFor, changeOrderStatus } from '../../src/services/commerceService'
 import type { Delivery } from '../../src/services/commerceService'
 import type { SessionUser } from '../../src/services/sessionState'
 import DeliveryForm from '../../src/components/DeliveryForm'
@@ -27,12 +27,11 @@ describe('EP2: entrega, permisos y pedidos', () => {
     expect(validateDelivery({ ...delivery, metodo: 'domicilio', region: 'Biobío', comuna: 'Concepción', calle: 'Calle de prueba', numero: '123' })).toBe('')
     expect(validateDelivery({ ...delivery, metodo: 'domicilio', region: 'Biobío', comuna: 'inexistente', calle: 'Calle', numero: '123' })).not.toBe('')
   })
-  it('EP2-03 autocompleta desde el usuario y conserva dirección registrada', () => {
-    mock.values.set('usuariosAlbedo', JSON.stringify([registrationFixture]))
-    const filled = deliveryFor(mock.storage, client)
-    expect(filled.correo).toBe(client.correo); expect(filled.calle).toBe(registrationFixture.calle); expect(filled.numero).toBe('1234')
+  it('EP2-03 autocompleta solamente con el perfil de sesión del servidor', () => {
+    const filled = deliveryFor({ ...client, region: 'Biobío', comuna: 'Concepción', calle: 'Avenida Los Carrera', numeroDomicilio: '1234' })
+    expect(filled.correo).toBe(client.correo); expect(filled.calle).toBe('Avenida Los Carrera'); expect(filled.numero).toBe('1234')
   })
-  it('EP2-04 invitado inicia sin datos personales', () => { expect(deliveryFor(mock.storage, null)).toEqual(emptyDelivery) })
+  it('EP2-04 invitado inicia sin datos personales', () => { expect(deliveryFor(null)).toEqual(emptyDelivery) })
   it('EP2-05 compra inválida conserva carrito y no crea orden', () => {
     const cart = createCartRepository(mock.storage); cart.add(cartItem)
     expect(() => createCheckoutService(mock.storage, cart).pay('aprobado', 'invalido', emptyDelivery)).toThrow()
@@ -51,8 +50,8 @@ describe('EP2: entrega, permisos y pedidos', () => {
   it('EP2-07 cliente solo obtiene sus pedidos, visitante ninguno', () => { buy(); expect(ordersFor(mock.storage, client).length).toBe(1); expect(ordersFor(mock.storage, { ...client, correo: 'otro@duoc.cl' })).toEqual([]); expect(ordersFor(mock.storage, null)).toEqual([]) })
   it('EP2-08 vendedor consulta pero no cambia estados', () => { const result = buy(); const seller = { ...admin, tipoUsuario: 'Vendedor' as const }; expect(ordersFor(mock.storage, seller).length).toBe(1); if (result.status === 'aprobado') expect(() => changeOrderStatus(mock.storage, seller, result.order.id, 'Enviado')).toThrow() })
   it('EP2-09 administrador actualiza estado y rechaza valores arbitrarios', () => { const result = buy(); if (result.status !== 'aprobado') throw new Error('Sin orden'); changeOrderStatus(mock.storage, admin, result.order.id, 'Enviado'); expect(ordersFor(mock.storage, client)[0].estado).toBe('Enviado'); expect(() => changeOrderStatus(mock.storage, admin, result.order.id, 'Inventado')).toThrow() })
-  it('EP2-10 usuarios corruptos y rol cliente no permiten altas administrativas', () => { expect(() => saveManagedUser(mock.storage, client, registrationFixture, 'Administrador')).toThrow(); mock.values.set('usuariosAlbedo', '{corrupto'); expect(() => saveManagedUser(mock.storage, admin, registrationFixture, 'Cliente')).toThrow(); expect(mock.values.get('usuariosAlbedo')).toBe('{corrupto') })
-  it('EP2-11 administrador crea vendedor, evita duplicados y conserva datos', () => { saveManagedUser(mock.storage, admin, registrationFixture, 'Vendedor'); expect(JSON.parse(mock.values.get('usuariosAlbedo')!)[0].tipoUsuario).toBe('Vendedor'); expect(() => saveManagedUser(mock.storage, admin, registrationFixture, 'Cliente')).toThrow(); expect(JSON.parse(mock.values.get('usuariosAlbedo')!).length).toBe(1) })
+  it('EP2-10 no lee usuarios heredados para autocompletar perfil', () => { mock.values.set('usuariosAlbedo', JSON.stringify([registrationFixture])); expect(deliveryFor(client).calle).toBe('') })
+  it('EP2-11 conserva datos de pedido existentes sin duplicar registros', () => { buy(); expect(ordersFor(mock.storage, client).length).toBe(1) })
   it('EP2-16 correo de entrega distinto no cambia la propiedad del pedido autenticado', () => {
     mock.values.set('usuarioSesionAlbedo', JSON.stringify(client))
     const cart = createCartRepository(mock.storage); cart.add(cartItem)

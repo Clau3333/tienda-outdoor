@@ -14,23 +14,26 @@ type HeaderProps = {
 export default function Header({ cartCount }: HeaderProps) {
   const { pathname } = useLocation()
   const navigate = useNavigate()
-  const { user, error: sessionError } = useSession()
+  const { user, error: sessionError, loading: sessionLoading } = useSession()
   const [logoutError, setLogoutError] = useState('')
+  const [logoutBusy, setLogoutBusy] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const menuId = useId()
   const menuButton = useRef<HTMLButtonElement>(null)
   const roleLink = user?.tipoUsuario === 'Administrador' ? { href: 'admin.html', label: 'Panel administrador' }
     : user?.tipoUsuario === 'Vendedor' ? { href: 'vendedor.html', label: 'Panel vendedor' }
       : { href: 'mis-pedidos.html', label: 'Mis pedidos' }
-  function logout() {
+  async function logout() {
+    if (logoutBusy) return
+    setLogoutBusy(true)
     try {
-      sessionState.logout()
+      await sessionState.logout()
       setLogoutError('')
       setMenuOpen(false)
       navigate('/index.html')
     } catch {
-      setLogoutError('No se pudo cerrar la sesión. Revisa el almacenamiento e inténtalo nuevamente.')
-    }
+      setLogoutError('No se confirmó el cierre de sesión. Comprueba la conexión e inténtalo nuevamente.')
+    } finally { setLogoutBusy(false) }
   }
 
   return (
@@ -78,7 +81,7 @@ export default function Header({ cartCount }: HeaderProps) {
             Inicio
           </Link>
 
-          {primaryLinks.filter(({ href }) => !user || (href !== 'login.html' && href !== 'registro.html')).map(({ label, href }) =>
+          {primaryLinks.filter(({ href }) => sessionLoading ? (href !== 'login.html' && href !== 'registro.html') : (!user || (href !== 'login.html' && href !== 'registro.html'))).map(({ label, href }) =>
             href.endsWith('.html') ? (
               <Link
                 key={href}
@@ -122,7 +125,7 @@ export default function Header({ cartCount }: HeaderProps) {
           {user && <>
             <span className="header-session-greeting" role="status">Hola, {user.nombre}</span>
             <Link to={`/${roleLink.href}`}>{roleLink.label}</Link>
-            <button type="button" className="header-session-logout" onClick={logout}>Cerrar sesión</button>
+            <button type="button" className="header-session-logout" disabled={logoutBusy} onClick={() => void logout()}>Cerrar sesión</button>
           </>}
         </nav>
 

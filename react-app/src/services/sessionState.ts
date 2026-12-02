@@ -1,53 +1,100 @@
-import type { StoragePort } from '../data/productTypes.ts'
-import { createLoginService, LOGIN_SESSION_KEY, type LoginRole } from './loginService.ts'
+import type { AuthApi, AuthUser } from './authApi.ts'
 
-export type SessionUser = { run: string; nombre: string; apellidos: string; correo: string; tipoUsuario: LoginRole }
-export type SessionSnapshot = { user: SessionUser | null; error: string }
-export type SessionStoragePort = StoragePort & Pick<Storage, 'removeItem'>
-const visitor: SessionSnapshot = { user: null, error: '' }
+export type SessionUser = AuthUser
+export type SessionSnapshot = {
+  user: SessionUser | null
+  error: string
+  loading: boolean
+}
+const visitor: SessionSnapshot = { user: null, error: '', loading: false }
 
-function sessionUser(value: unknown): SessionUser {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Sesión inválida')
-  const row = value as Record<string, unknown>
-  if (typeof row.nombre !== 'string' || !row.nombre.trim() || typeof row.correo !== 'string'
-    || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.correo.trim())
-    || typeof row.tipoUsuario !== 'string'
-    || !['Cliente', 'Administrador', 'Vendedor'].includes(row.tipoUsuario)) throw new Error('Sesión inválida')
-  return { run: typeof row.run === 'string' ? row.run : '', nombre: row.nombre.trim(),
-    apellidos: typeof row.apellidos === 'string' ? row.apellidos : '', correo: row.correo,
-    tipoUsuario: row.tipoUsuario as LoginRole }
+function validUser(value: unknown): SessionUser {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Respuesta de sesión inválida.')
+  }
+
+  const user = value as Record<string, unknown>
+  const validRole = ['Cliente', 'Administrador', 'Vendedor'].includes(String(user.tipoUsuario))
+  if (
+    typeof user.nombre !== 'string'
+    || typeof user.apellidos !== 'string'
+    || typeof user.correo !== 'string'
+    || !validRole
+  ) {
+    throw new Error('Respuesta de sesión inválida.')
+  }
+
+  return value as AuthUser
 }
 
-// Solo observa la sesión existente. La creación sigue correspondiendo al Login real.
-export function createSessionState(storage: SessionStoragePort) {
-  let snapshot = visitor
+export function createSessionState(api: Pick<AuthApi, 'me' | 'logout'>) {
+  let snapshot: SessionSnapshot = visitor
   let initialized = false
+  let pending: Promise<void> | null = null
+  let generation = 0
   const listeners = new Set<() => void>()
-  function refresh() {
-    let next: SessionSnapshot
-    try {
-      const raw = storage.getItem(LOGIN_SESSION_KEY)
-      next = raw === null ? visitor : { user: sessionUser(JSON.parse(raw)), error: '' }
-    } catch {
-      next = { user: null, error: 'No se pudo leer una sesión válida. Revisa el almacenamiento o vuelve a iniciar sesión.' }
-    }
-    initialized = true
+
+  function publish(next: SessionSnapshot) {
     if (JSON.stringify(next) !== JSON.stringify(snapshot)) {
       snapshot = next
       listeners.forEach((listener) => listener())
     }
   }
+
+  function initialize() {
+    if (initialized || pending) return pending
+
+    initialized = true
+    const current = ++generation
+    publish({ user: null, error: '', loading: true })
+    pending = api.me()
+      .then((user) => {
+        if (current === generation) publish({ user: validUser(user), error: '', loading: false })
+      })
+      .catch((error: unknown) => {
+        if (current !== generation) return
+        const unauthorized = typeof error === 'object'
+          && error !== null
+          && 'status' in error
+          && error.status === 401
+        publish({
+          user: null,
+          error: unauthorized ? '' : 'No se pudo recuperar la sesión. Reintenta la conexión.',
+          loading: false,
+        })
+      })
+      .finally(() => {
+        pending = null
+      })
+
+    return pending
+  }
+
   return {
-    loginService: createLoginService(storage, refresh),
-    refresh,
-    getSnapshot() { if (!initialized) refresh(); return snapshot },
+    initialize,
+    getSnapshot() {
+      if (!initialized) void initialize()
+      return snapshot
+    },
     getServerSnapshot: () => visitor,
-    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
-    storageChanged(key: string | null) { if (key === LOGIN_SESSION_KEY || key === null) refresh() },
-    logout() {
-      // No usar clear(): usuarios, carrito, órdenes y preferencias permanecen intactos.
-      storage.removeItem(LOGIN_SESSION_KEY)
-      refresh()
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    setUser(value: unknown) {
+      initialized = true
+      generation++
+      publish({ user: validUser(value), error: '', loading: false })
+    },
+    async logout() {
+      await api.logout()
+      initialized = true
+      generation++
+      publish(visitor)
+    },
+    async retry() {
+      initialized = false
+      await initialize()
     },
   }
 }

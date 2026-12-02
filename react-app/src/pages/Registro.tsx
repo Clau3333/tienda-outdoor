@@ -6,13 +6,12 @@ import SelectField from '../components/ui/SelectField'
 import Button from '../components/ui/Button'
 import { regiones } from '../data/regions'
 import { createRegistrationService } from '../services/registrationService'
+import { sessionRegistrationService } from '../services/sessionStore'
 import { emptyRegistration, localDateValue, validateRegistration } from '../services/registrationValidation'
 import type { RegistrationErrors, RegistrationField } from '../services/registrationValidation'
 import './Registro.css'
 
-const defaultService = createRegistrationService({
-  getItem: (key) => window.localStorage.getItem(key), setItem: (key, value) => window.localStorage.setItem(key, value),
-})
+const defaultService = sessionRegistrationService
 export default function Registro({ service = defaultService }: { service?: ReturnType<typeof createRegistrationService> }) {
   const navigate = useNavigate()
   const [values, setValues] = useState({ ...emptyRegistration })
@@ -20,6 +19,7 @@ export default function Registro({ service = defaultService }: { service?: Retur
   const [serverErrors, setServerErrors] = useState<RegistrationErrors>({})
   const [message, setMessage] = useState('')
   const [success, setSuccess] = useState(false)
+  const [busy, setBusy] = useState(false)
   const submitted = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const errors = { ...validateRegistration(values), ...serverErrors }
@@ -44,25 +44,27 @@ export default function Registro({ service = defaultService }: { service?: Retur
     setServerErrors({})
     setMessage('')
   }
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (submitted.current) return
+    setBusy(true)
     setTouched(Object.fromEntries(Object.keys(emptyRegistration).map((field) => [field, true])))
     setServerErrors({})
     try {
-      const result = service.register(values)
+      const result = await service.register(values)
       setMessage(result.message)
       if (result.status === 'invalid') { setServerErrors(result.errors); return }
       submitted.current = true
       setSuccess(true)
+      setValues({ ...emptyRegistration })
       timer.current = setTimeout(() => navigate('/login.html'), 1500)
-    } catch {
-      setMessage('No se pudo guardar la cuenta. Tus usuarios y sesión anteriores se conservan. Revisa el almacenamiento e inténtalo nuevamente.')
-    }
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : 'No se pudo crear la cuenta. Inténtalo nuevamente.')
+    } finally { if (!submitted.current) setBusy(false) }
   }
   function input(field: RegistrationField, label: string, props: ComponentPropsWithoutRef<'input'> = {}) {
     return <TextField id={`${field}Registro`} name={field} label={label} required={field !== 'fechaNacimiento' && field !== 'numeroUnidad'}
-      {...props} value={values[field]} disabled={success || props.disabled} error={error(field)}
+      {...props} value={values[field]} disabled={success || busy || props.disabled} error={error(field)}
       onChange={(event) => edit(field, event.target.value)} />
   }
   const communes = Object.hasOwn(regiones, values.region) ? regiones[values.region] : []
@@ -91,15 +93,15 @@ export default function Registro({ service = defaultService }: { service?: Retur
           <div className="col-12 col-md-6 mb-4">{input('correo', 'Correo electrónico', { type: 'email', maxLength: 100, placeholder: 'nombre@gmail.com', autoComplete: 'email' })}
             <p className="form-text">Correos permitidos: @gmail.com, @duoc.cl y @profesor.duoc.cl</p></div>
           <div className="col-12 col-md-6 mb-4">{input('fechaNacimiento', 'Fecha de nacimiento', { type: 'date', min: '1900-01-01', max: localDateValue() })}<p className="form-text">Campo opcional.</p></div>
-          <div className="col-12 col-md-6 mb-4"><SelectField id="regionRegistro" label="Región" required value={values.region} disabled={success} error={error('region')} onChange={(event) => edit('region', event.target.value)}>
+          <div className="col-12 col-md-6 mb-4"><SelectField id="regionRegistro" label="Región" required value={values.region} disabled={success || busy} error={error('region')} onChange={(event) => edit('region', event.target.value)}>
             <option value="">Selecciona una región</option>{Object.keys(regiones).map((region) => <option key={region}>{region}</option>)}
           </SelectField></div>
-          <div className="col-12 col-md-6 mb-4"><SelectField id="comunaRegistro" label="Comuna" required value={values.comuna} disabled={success || !communes.length} error={error('comuna')} onChange={(event) => edit('comuna', event.target.value)}>
+          <div className="col-12 col-md-6 mb-4"><SelectField id="comunaRegistro" label="Comuna" required value={values.comuna} disabled={success || busy || !communes.length} error={error('comuna')} onChange={(event) => edit('comuna', event.target.value)}>
             <option value="">{values.region ? 'Selecciona una comuna' : 'Selecciona primero una región'}</option>{communes.map((commune) => <option key={commune}>{commune}</option>)}
           </SelectField></div>
           <div className="col-12 col-md-6 mb-4">{input('calle', 'Calle o avenida', { maxLength: 150, placeholder: 'Ej: Avenida Los Carrera', autoComplete: 'address-line1' })}</div>
           <div className="col-12 col-md-6 mb-4">{input('numeroDomicilio', 'Número de domicilio', { inputMode: 'numeric', maxLength: 7, placeholder: 'Ej: 1234' })}</div>
-          <div className="col-12 col-md-6 mb-4"><SelectField id="tipoDomicilioRegistro" label="Tipo de domicilio" required value={values.tipoDomicilio} disabled={success} error={error('tipoDomicilio')} onChange={(event) => edit('tipoDomicilio', event.target.value)}>
+          <div className="col-12 col-md-6 mb-4"><SelectField id="tipoDomicilioRegistro" label="Tipo de domicilio" required value={values.tipoDomicilio} disabled={success || busy} error={error('tipoDomicilio')} onChange={(event) => edit('tipoDomicilio', event.target.value)}>
             <option value="">Selecciona una opción</option><option>Casa</option><option>Departamento</option>
           </SelectField></div>
           <div className="col-12 col-md-6 mb-4">{input('numeroUnidad', 'Número de departamento', { inputMode: 'numeric', maxLength: 6, required: values.tipoDomicilio === 'Departamento',
@@ -110,7 +112,7 @@ export default function Registro({ service = defaultService }: { service?: Retur
             <p className="form-text">Mínimo 10 caracteres, al menos una letra, un número y un símbolo: % &amp; $ # / ( ) = &quot; !</p></div>
           <div className="col-12 col-md-6 mb-4">{input('confirmarContrasena', 'Confirmar contraseña', { type: 'password', minLength: 10, autoComplete: 'new-password', placeholder: 'Repite tu contraseña' })}</div>
         </div>
-        <Button type="submit" className="registro-submit px-4 py-2" disabled={success}>Crear cuenta</Button>
+        <Button type="submit" className="registro-submit px-4 py-2" disabled={success || busy}>{busy ? 'Creando…' : 'Crear cuenta'}</Button>
         <p className="mt-4 mb-0 small">¿Ya tienes una cuenta? <Link to="/login.html">Iniciar sesión</Link></p>
         <div id="mensajeResultadoRegistro" role="alert" className={message ? `alert ${success ? 'alert-success' : 'alert-danger'} mt-4` : ''}>{message}</div>
       </form>

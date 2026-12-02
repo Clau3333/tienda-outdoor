@@ -25,7 +25,7 @@ export default function Carrito() {
 function CartContent() {
   const { user } = useSession()
   const [delivery, setDelivery] = useState(() => {
-    try { return deliveryFor(localStorage, user) } catch { return { ...emptyDelivery } }
+    try { return deliveryFor(user) } catch { return { ...emptyDelivery } }
   })
   const { items, total, error: storageError } = useCart()
   const { products, loading: stockLoading, error: stockError } = useCatalogProducts()

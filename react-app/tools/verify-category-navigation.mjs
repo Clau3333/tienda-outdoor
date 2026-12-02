@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
+import { createAuthNavigationMock } from './authNavigationMock.mjs'
 import { createServer } from 'vite'
 import { categories } from '../src/components/navigation.ts'
 import { productosBase } from '../src/data/products.ts'
@@ -25,9 +26,11 @@ const routes = ['/', '/index.html', '/productos.html', '/carrito.html', '/login.
 const widths = [360, 480, 700, 701, 768, 900, 901, 1024, 1440]
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const results = []
+const mockBackend = createAuthNavigationMock()
+let mockCatalogProducts = productosBase.map((product) => ({ ...product, stock: 10 }))
 const errors = []
 const ep2Only = process.argv.includes('--ep2-only')
-const report = { date: new Date().toISOString(), browser: '', origin: '', height: 900, widths, routes, results, errors }
+const report = { date: new Date().toISOString(), browser: '', origin: '', backend: 'mock HTTP aislado en memoria; sin conexión a PostgreSQL', height: 900, widths, routes, results, errors }
 let server, chrome, socket
 let requestId = 0
 const pending = new Map()
@@ -44,26 +47,31 @@ function send(method, params = {}) {
     socket.send(JSON.stringify({ id, method, params }))
   })
 }
-function fulfillCatalogRequest(requestId, requestUrl) {
-  const pathname = new URL(requestUrl).pathname
+function fulfillCatalogRequest(requestId, request) {
+  const pathname = new URL(request.url).pathname
+  const method = request.method || 'GET'
+  const id = pathname.startsWith('/api/productos/') ? decodeURIComponent(pathname.slice('/api/productos/'.length)) : ''
   let status = 200
   let body
-  if (pathname === '/api/productos') {
-    body = productosBase.map((product) => ({ ...product, stock: 10 }))
-  } else if (pathname.startsWith('/api/productos/')) {
-    const id = decodeURIComponent(pathname.slice('/api/productos/'.length))
-    const product = productosBase.find((candidate) => candidate.id === id)
-    body = product ? { ...product, stock: 10 } : undefined
+  if (pathname === '/api/productos' && method === 'GET') body = mockCatalogProducts
+  else if (pathname === '/api/productos' && method === 'POST') {
+    const product = JSON.parse(request.postData || '{}')
+    mockCatalogProducts.push(product); status = 201; body = product
+  } else if (id && method === 'PATCH') {
+    const index = mockCatalogProducts.findIndex((product) => product.id === id)
+    if (index < 0) { status = 404; body = { mensaje: 'Producto no encontrado.' } }
+    else { mockCatalogProducts[index] = { ...mockCatalogProducts[index], ...JSON.parse(request.postData || '{}') }; body = mockCatalogProducts[index] }
+  } else if (id && method === 'DELETE') {
+    const index = mockCatalogProducts.findIndex((product) => product.id === id)
+    if (index < 0) { status = 404; body = { mensaje: 'Producto no encontrado.' } }
+    else { mockCatalogProducts.splice(index, 1); status = 204 }
+  } else if (id && method === 'GET') {
+    body = mockCatalogProducts.find((product) => product.id === id)
     if (!body) { status = 404; body = { mensaje: 'Producto no encontrado.' } }
-  } else {
-    status = 404
-    body = { mensaje: 'Recurso de prueba no encontrado.' }
-  }
-  const encoded = Buffer.from(JSON.stringify(body)).toString('base64')
+  } else { status = 404; body = { mensaje: 'Recurso de prueba no encontrado.' } }
+  const encoded = status === 204 ? '' : Buffer.from(JSON.stringify(body)).toString('base64')
   void send('Fetch.fulfillRequest', { requestId, responseCode: status, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }], body: encoded })
-    .catch((error) => {
-      if (!error.message.includes('Invalid InterceptionId')) errors.push(error.message)
-    })
+    .catch((error) => { if (!error.message.includes('Invalid InterceptionId')) errors.push(error.message) })
 }
 
 async function evaluate(expression) {
@@ -79,9 +87,24 @@ async function until(expression) {
   }
   throw new Error('No se cumplió: ' + expression)
 }
-async function navigate(path, ready = 'document.querySelectorAll(".categoria-acciones").length === 3 && !!document.querySelector(".theme-toggle, .tema-albedo-boton") && document.querySelectorAll(".mega-panel a").length === 18') {
-  await send('Page.navigate', { url: new URL(path, report.origin).href })
-  await until(`document.readyState === 'complete' && location.pathname === ${JSON.stringify(new URL(path, report.origin).pathname)} && (${ready})`)
+async function navigate(path, ready = 'document.querySelectorAll(".categoria-acciones").length === 3 && !!document.querySelector(".theme-toggle, .tema-albedo-boton") && document.querySelectorAll(".mega-panel a").length >= 18') {
+  const pathname = new URL(path, report.origin).pathname
+  const condition = `document.readyState === 'complete' && location.pathname === ${JSON.stringify(pathname)} && (${ready})`
+  let firstError
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await send('Page.navigate', { url: new URL(path, report.origin).href })
+    try {
+      await until(condition)
+      return
+    } catch (error) {
+      firstError ||= error
+      if (attempt === 0) continue
+      let state = 'DOM no disponible'
+      try { state = JSON.stringify(await evaluate(`({readyState:document.readyState,path:location.pathname,title:document.title,categoryActions:document.querySelectorAll('.categoria-acciones').length,megaLinks:document.querySelectorAll('.mega-panel a').length,body:document.body?.innerText.slice(0,240)})`)) }
+      catch { /* La navegación pudo destruir el contexto. */ }
+      throw new Error(`${error.message}; estado tras reintento=${state}; primer intento=${firstError.message}`)
+    }
+  }
 }
 async function key(key, code, virtualKey, text, modifiers = 0) {
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: virtualKey, text, modifiers })
@@ -139,8 +162,16 @@ async function record(context, test) {
 
 try {
   await mkdir(output, { recursive: true })
+  await new Promise((resolve, reject) => {
+    mockBackend.server.once('error', reject)
+    mockBackend.server.listen(0, '127.0.0.1', resolve)
+  })
+  const mockBackendTarget = 'http://127.0.0.1:' + mockBackend.server.address().port
   server = await createServer({ root, cacheDir: await mkdtemp(join(tmpdir(), 'albedo-navigation-cache-')),
-    server: { host: '127.0.0.1', port: 0 } })
+    server: { host: '127.0.0.1', port: 0, proxy: { '/api': { target: mockBackendTarget, changeOrigin: true } } } })
+  if (server.config.server.proxy?.['/api']?.target !== mockBackendTarget) {
+    throw new Error('Proxy de navegación no apunta al mock aislado; se cancela para proteger PostgreSQL.')
+  }
   await server.listen()
   report.origin = 'http://127.0.0.1:' + server.httpServer.address().port
   const profile = await mkdtemp(join(tmpdir(), 'albedo-navigation-chrome-'))
@@ -157,13 +188,14 @@ try {
   socket.addEventListener('message', (event) => {
     const message = JSON.parse(event.data)
     if (pending.has(message.id)) { pending.get(message.id)(message); pending.delete(message.id) }
-    if (message.method === 'Fetch.requestPaused') fulfillCatalogRequest(message.params.requestId, message.params.request.url)
+    if (message.method === 'Fetch.requestPaused') fulfillCatalogRequest(message.params.requestId, message.params.request)
     if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text)
     if (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error') errors.push('console.error: ' + message.params.args.map((arg) => arg.value ?? arg.description ?? '').join(' '))
     if (message.method === 'Network.responseReceived' && message.params.response.status >= 400) {
       const responsePath = new URL(message.params.response.url).pathname
       const expectedMissingProduct = message.params.response.status === 404 && responsePath.startsWith('/api/productos/')
-      if (!expectedMissingProduct) errors.push('HTTP ' + message.params.response.status + ': ' + message.params.response.url)
+      const expectedAuth401 = message.params.response.status === 401 && (responsePath.startsWith('/api/auth/') || responsePath.startsWith('/api/private/'))
+      if (!expectedMissingProduct && !expectedAuth401) errors.push('HTTP ' + message.params.response.status + ': ' + message.params.response.url)
     }
   })
   await send('Runtime.enable')
@@ -293,17 +325,46 @@ try {
   // Flujos EP2 en el perfil efímero de Chrome y origen aislado de este servidor.
   }
   await viewport(1440, false)
-  await record({ test: 'ep2-registration-login' }, async () => {
-    await navigate('/login.html') // Incluye administrador preexistente, como en el recorrido completo.
+  await viewport(1440, false)
+  await record({ test: 'ep3-login-rejects-invalid-credentials' }, async () => {
+    await navigate('/login.html')
+    await input('#correoLogin', 'admin@duoc.cl')
+    await input('#contrasenaLogin', 'Incorrecta2026#')
+    await activate('form button[type="submit"]')
+    await until('document.querySelector("#mensajeResultadoLogin")?.textContent.includes("incorrectos")')
+    assert.equal(await evaluate('!!document.querySelector(".header-session-greeting")'), false)
+  })
+  await record({ test: 'ep3-registration-login-cookie-session' }, async () => {
     await navigate('/registro.html')
-    const fields = { rutNumero:'11111111',digitoVerificador:'1',nombre:'Cliente',apellidos:'Prueba',correo:'cliente.prueba@duoc.cl',region:'Biobío',comuna:'Concepción',calle:'Calle de prueba',numeroDomicilio:'123',tipoDomicilio:'Casa',codigoPostal:'4030000',contrasena:'Prueba2026#',confirmarContrasena:'Prueba2026#' }
-    for(const [name,value] of Object.entries(fields)) await input(['region','comuna','tipoDomicilio'].includes(name) ? `#${name}Registro` : `[name="${name}"]`,value)
+    const fields = { rutNumero:'11111111',digitoVerificador:'1',nombre:'Cliente',apellidos:'Prueba',correo:'cliente.navegacion@duoc.cl',region:'Biobío',comuna:'Concepción',calle:'Calle de prueba',numeroDomicilio:'123',tipoDomicilio:'Casa',codigoPostal:'4030000',contrasena:'Prueba2026#',confirmarContrasena:'Prueba2026#' }
+    for (const [name,value] of Object.entries(fields)) {
+      await input(['region','comuna','tipoDomicilio'].includes(name) ? `#${name}Registro` : `[name="${name}"]`,value)
+    }
     await activate('form button[type="submit"]')
     await until('location.pathname === "/login.html"')
-    await input('#correoLogin',fields.correo); await input('#contrasenaLogin',fields.contrasena)
+    await input('#correoLogin',fields.correo)
+    await input('#contrasenaLogin',fields.contrasena)
     await activate('form button[type="submit"]')
     await until('location.pathname === "/index.html" && !!document.querySelector(".header-session-greeting")')
-    assert.equal(await evaluate('JSON.parse(localStorage.usuarioSesionAlbedo).tipoUsuario'), 'Cliente')
+    assert.equal(await evaluate('localStorage.getItem("usuarioSesionAlbedo")'), null)
+    assert.equal(await evaluate('sessionStorage.length'), 0)
+    assert.equal(await evaluate('document.cookie.includes("ALBEDO_ACCESS") || document.cookie.includes("ALBEDO_REFRESH")'), false)
+  })
+  await record({ test: 'ep3-session-recovery-and-expiry-renewal' }, async () => {
+    const refreshBefore = mockBackend.state.refreshCalls
+    mockBackend.state.expireNextMe = true
+    await send('Page.reload')
+    await until('location.pathname === "/index.html" && !!document.querySelector(".header-session-greeting")')
+    for (let n = 0; n < 100 && mockBackend.state.refreshCalls === refreshBefore; n++) await sleep(40)
+    assert.equal(mockBackend.state.refreshCalls, refreshBefore + 1)
+    assert.equal(await evaluate('localStorage.getItem("usuarioSesionAlbedo")'), null)
+  })
+  await record({ test: 'ep3-concurrent-refresh-is-single-flight' }, async () => {
+    const refreshBefore = mockBackend.state.refreshCalls
+    mockBackend.state.forceProtected401 = 2
+    const statuses = await evaluate(`(async()=>{const {authApi}=await import('/src/services/authApi.ts');const responses=await Promise.all([authApi.request('/api/private/a'),authApi.request('/api/private/b')]);return responses.map(response=>response.status)})()`)
+    assert.deepEqual(statuses, [200, 200])
+    assert.equal(mockBackend.state.refreshCalls, refreshBefore + 1)
   })
   await record({ test:'ep2-search-filters' },async()=>{
     await navigate('/productos.html');await input('#buscar-productos','Chaqueta Cordillera')
@@ -341,8 +402,11 @@ try {
     await activate('main .list-group-item a');await until('document.querySelector("main h2")?.textContent.includes("ORD-")')
     assert.ok(await evaluate('document.querySelector("main").textContent.includes("Calle de prueba")'))
   })
-  await record({test:'ep2-role-denial-unknown-ids',},async()=>{
-    await navigate('/admin-productos.html');assert.ok(await evaluate('document.querySelector("main").textContent.includes("Acceso no permitido")'))
+  await record({test:'ep3-client-role-denial-and-public-routes'},async()=>{
+    await navigate('/admin-productos.html')
+    assert.ok(await evaluate('document.querySelector("main").textContent.includes("Acceso no permitido")'))
+    await navigate('/productos.html')
+    assert.equal(await evaluate('document.querySelectorAll(".producto-catalogo").length'),15)
     await navigate('/producto-detalle.html?id=no-existe');assert.ok(await evaluate('document.querySelector("main").textContent.includes("Producto no encontrado")'))
     await navigate('/pedido-detalle.html?id=no-existe');assert.ok(await evaluate('document.querySelector("main").textContent.includes("Pedido no encontrado")'))
     await navigate('/ruta-inexistente');assert.ok(await evaluate('document.querySelector("main").textContent.includes("Página no encontrada")'))
@@ -351,36 +415,44 @@ try {
     await activate('.header-session-logout');await navigate('/login.html')
     await input('#correoLogin','admin@duoc.cl');await input('#contrasenaLogin','Admin2026#');await activate('form button[type="submit"]')
     await until('location.pathname === "/admin.html"');await navigate('/admin-productos.html')
+    assert.ok(await evaluate('document.querySelector("main h1").textContent.includes("Administrar")'))
     for(const [id,value] of Object.entries({id:'prueba-qa',codigo:'QA001',nombre:'Producto QA',descripcion:'Producto temporal de pruebas',precio:'1000',stock:'5',stockCritico:'2'})) await input('#gestion-'+id,value)
     await activate('.commerce-form input[type="checkbox"]');await activate('form button.btn-primary')
-    await until('JSON.parse(localStorage.productosAdminAlbedo).some(p=>p.id==="admin-prueba-qa")')
+    await until('document.querySelector("tbody")?.textContent.includes("Producto QA")')
     await navigate('/productos.html');await activate('.catalogo-cabecera input[type="checkbox"]')
-    assert.equal(await evaluate('document.querySelectorAll(".producto-catalogo").length'),0)
-    assert.equal(await evaluate('document.querySelector(".producto-catalogo")?.textContent.includes("Producto QA") ?? false'),false)
+    assert.equal(await evaluate('document.querySelectorAll(".producto-catalogo").length'),1)
+    assert.equal(await evaluate('document.querySelector(".producto-catalogo")?.textContent.includes("Producto QA") ?? false'),true)
     await navigate('/admin-productos.html');await input('main input:not([id^="gestion-"])','Producto QA')
     await activate('tbody button.btn-outline-secondary');await input('#gestion-nombre','Producto QA editado');await activate('form button.btn-primary')
-    await until('JSON.parse(localStorage.productosAdminAlbedo).some(p=>p.nombre==="Producto QA editado")')
+    await until('document.querySelector("tbody")?.textContent.includes("Producto QA editado")')
     await send('Page.handleJavaScriptDialog', { accept: true }).catch(()=>{})
     await evaluate('window.confirm=()=>true')
     await activate('tbody button.btn-outline-danger')
-    assert.equal(await evaluate('JSON.parse(localStorage.productosAdminAlbedo).length'),15)
+    await navigate("/admin-productos.html");await until('!document.querySelector("tbody")?.textContent.includes("Producto QA")')
   })
   await record({test:'ep2-admin-order-status'},async()=>{
     await navigate('/admin-ordenes.html');await activate('main .list-group-item a')
     await until('!!document.querySelector("#estado-pedido")');await input('#estado-pedido','Enviado')
     assert.equal(await evaluate('JSON.parse(localStorage.ordenesAlbedo)[0].estado'),'Enviado')
   })
-  await record({test:'ep2-user-management-seller-permissions'},async()=>{
+  await record({test:'ep3-admin-user-api-gap-and-seller-permissions'},async()=>{
     await navigate('/admin-usuarios.html')
-    await evaluate(`(() => { const row=[...document.querySelectorAll('main li')].find(e=>e.textContent.includes('cliente.prueba@duoc.cl')); if(!row) throw new Error('Cliente de prueba ausente'); row.querySelector('button').click(); })()`)
-    await input('#usuario-rol','Vendedor');await activate('form button.btn-primary')
-    await until('JSON.parse(localStorage.usuariosAlbedo).some(u=>u.correo==="cliente.prueba@duoc.cl"&&u.tipoUsuario==="Vendedor")')
-    await activate('.header-session-logout');await navigate('/login.html');await input('#correoLogin','cliente.prueba@duoc.cl');await input('#contrasenaLogin','Prueba2026#');await activate('form button[type="submit"]')
-    await until('location.pathname === "/vendedor.html"');await navigate('/vendedor-productos.html')
+    assert.ok(await evaluate('document.querySelector("main").textContent.includes("La API actual no incluye")'))
+    assert.equal(await evaluate('localStorage.getItem("usuariosAlbedo")'),null)
+    await activate('.header-session-logout')
+    await navigate('/login.html')
+    await input('#correoLogin','vendedor@duoc.cl')
+    await input('#contrasenaLogin','Vendedor2026#')
+    await activate('form button[type="submit"]')
+    await until('location.pathname === "/vendedor.html"')
+    await navigate('/vendedor-productos.html')
+    await until('document.querySelectorAll("tbody tr").length === 15')
     assert.equal(await evaluate('document.querySelectorAll("tbody tr").length'),15)
     assert.equal(await evaluate('document.querySelectorAll("main form").length'),0)
-    await navigate('/vendedor-ordenes.html');assert.equal(await evaluate('document.querySelectorAll("main .list-group-item").length'),1)
-    await navigate('/admin-usuarios.html');assert.ok(await evaluate('document.querySelector("main").textContent.includes("Acceso no permitido")'))
+    await navigate('/vendedor-ordenes.html')
+    assert.equal(await evaluate('document.querySelectorAll("main .list-group-item").length'),1)
+    await navigate('/admin-usuarios.html')
+    assert.ok(await evaluate('document.querySelector("main").textContent.includes("Acceso no permitido")'))
   })
   await record({test:'ep2-contact-validation'},async()=>{
     await navigate('/contacto.html');await activate('main form button')
@@ -403,7 +475,18 @@ try {
       }
     })
   }
-  await navigate('/');await evaluate('localStorage.clear()')
+  await record({test:'ep3-logout-revokes-session-and-rejects-refresh'},async()=>{
+    const rejectedBefore=mockBackend.state.rejectedRefreshes
+    await activate('.header-session-logout')
+    await until('location.pathname === "/index.html" && !document.querySelector(".header-session-greeting")')
+    assert.equal(mockBackend.state.accessTokens.size,0)
+    assert.equal(mockBackend.state.refreshTokens.size,0)
+    await navigate('/admin.html')
+    assert.ok(await evaluate('document.querySelector("main").textContent.includes("Inicia sesión")'))
+    assert.equal(mockBackend.state.rejectedRefreshes,rejectedBefore+1)
+    assert.equal(await evaluate('localStorage.getItem("usuarioSesionAlbedo")'),null)
+  })
+  await navigate('/')
   for (const [route, name, mode, width] of [
     ['/', 'menu-react-desktop', 'light', 1440], ['/Sitio%20Old/index.html', 'menu-legacy-inicio', 'light', 1440],
     ['/Sitio%20Old/productos.html', 'menu-legacy-catalogo', 'dark', 1024], ['/', 'menu-react-mobile', 'dark', 360],
@@ -422,6 +505,7 @@ try {
   await mkdir(output, { recursive: true })
   await writeFile(join(output, 'category-navigation.json'), JSON.stringify(report, null, 2) + '\n')
   socket?.close(); chrome?.kill(); await server?.close()
+  if (mockBackend.server.listening) await new Promise((resolve) => mockBackend.server.close(resolve))
 }
 console.log(JSON.stringify({ passed: report.passed, failed: report.failed, errors, report: join(output, 'category-navigation.json') }, null, 2))
 if (report.failed || errors.length || !results.length) process.exitCode = 1

@@ -17,7 +17,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function parseProduct(value: unknown): Product {
+export function parseProduct(value: unknown): Product {
   if (!isRecord(value)
     || typeof value.id !== 'string'
     || typeof value.nombre !== 'string'
