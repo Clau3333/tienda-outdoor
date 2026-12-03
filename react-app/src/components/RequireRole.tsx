@@ -30,7 +30,7 @@ export default function RequireRole({ roles, children }: { roles: LoginRole[]; c
       </main>
     )
   }
-  if (!roleAllows(user.tipoUsuario, roles)) {
+  if (!roleAllows(user.roles, roles)) {
     return (
       <main className="container py-5">
         <h1>Acceso no permitido</h1>

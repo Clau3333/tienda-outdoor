@@ -19,7 +19,10 @@ function normalizeProduct(value: unknown): Product {
     return ['nombre', 'color', 'imagen'].every((key) => typeof item[key] === 'string')
   })) throw new Error('Colores inválidos')
   return {
-    id: row.id, nombre: row.nombre, categoria: row.categoria, precio: price,
+    id: row.id,
+    ...(typeof row.productoId === 'number' && Number.isSafeInteger(row.productoId) && row.productoId > 0
+      ? { productoId: row.productoId } : {}),
+    nombre: row.nombre, categoria: row.categoria, precio: price,
     descripcion: typeof row.descripcion === 'string' ? row.descripcion : '',
     imagen: typeof row.imagen === 'string' && row.imagen ? row.imagen : base?.imagen ?? 'img/logo-albedo.png',
     colores: clone(colors as ProductColor[]),

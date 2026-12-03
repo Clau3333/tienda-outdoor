@@ -14,7 +14,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 EXCLUDED_DIRS = {'.git', 'node_modules', 'dist', 'dist-ssr', '.karma-tmp', 'test-results', '__pycache__', '.agents', '.codex', '.aws', '.ssh', '.vscode', 'entregas'}
-ALLOWED_SUFFIXES = {'.md', '.json', '.html', '.css', '.ts', '.tsx', '.js', '.mjs', '.cjs', '.py', '.svg', '.png', '.mp4', '.pdf', '.docx', '.xlsx'}
+EXCLUDED_FILES = {'react-app/src/data/demoAdministrator.ts'}
+ALLOWED_SUFFIXES = {'.md', '.json', '.html', '.css', '.ts', '.tsx', '.js', '.mjs', '.cjs', '.py', '.ps1', '.svg', '.png', '.mp4', '.pdf', '.docx', '.xlsx', '.example'}
 
 
 def files():
@@ -24,19 +25,21 @@ def files():
             relative = path.relative_to(ROOT)
             if any(part in EXCLUDED_DIRS for part in relative.parts):
                 continue
+            if relative.as_posix() in EXCLUDED_FILES:
+                continue
             if path.is_symlink():
                 raise ValueError('A symbolic link cannot be distributed')
             if path.is_file():
                 candidates.append(path)
     for path in sorted(set(candidates)):
         name = path.name.lower()
-        if name != '.gitignore' and path.suffix.lower() not in ALLOWED_SUFFIXES:
+        if name not in {'.gitignore', '.env.example'} and path.suffix.lower() not in ALLOWED_SUFFIXES:
             raise ValueError('Unexpected file extension: ' + str(path.relative_to(ROOT)))
-        if any(word in name for word in ('continuidad', 'credential', 'secret', 'token', 'auth.json', '.env', '.bak')):
+        if name != '.env.example' and any(word in name for word in ('continuidad', 'credential', 'secret', 'token', 'auth.json', '.env', '.bak')):
             raise ValueError('Private or unexpected filename: ' + str(path.relative_to(ROOT)))
         if not path.is_file() or not path.stat().st_size:
             raise ValueError('Missing or empty file: ' + str(path.relative_to(ROOT)))
-        if path.suffix.lower() in {'.md', '.json', '.html', '.css', '.ts', '.tsx', '.js', '.mjs', '.cjs', '.py'}:
+        if path.name == '.env.example' or path.suffix.lower() in {'.md', '.json', '.html', '.css', '.ts', '.tsx', '.js', '.mjs', '.cjs', '.py', '.ps1'}:
             text = path.read_text(encoding='utf-8-sig')
             if re.search(r'(?i)[A-Z]:[\\/]Users[\\/]|/(?:Users|home)/[A-Za-z0-9_.-]+/|-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----|github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16}', text):
                 raise ValueError('Privacy review required: ' + str(path.relative_to(ROOT)))

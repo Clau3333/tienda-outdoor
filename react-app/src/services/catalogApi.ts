@@ -30,6 +30,11 @@ export function parseProduct(value: unknown): Product {
     throw new CatalogApiError('La API devolvió un producto incompatible con el contrato de React.')
   }
 
+  if (value.productoId !== undefined
+    && (!Number.isSafeInteger(value.productoId) || (value.productoId as number) <= 0)) {
+    throw new CatalogApiError('La API devolvió un productoId numérico inválido.')
+  }
+
   const colores = value.colores
   if (!colores.every((color) => isRecord(color)
     && typeof color.nombre === 'string'
@@ -47,6 +52,7 @@ export function parseProduct(value: unknown): Product {
     imagen: value.imagen,
     colores: colores as ProductColor[],
   }
+  if (typeof value.productoId === 'number') producto.productoId = value.productoId
   if (typeof value.codigo === 'string') producto.codigo = value.codigo
   if (typeof value.stock === 'number') producto.stock = value.stock
   if (typeof value.stockCritico === 'number' || value.stockCritico === '') {
@@ -96,7 +102,7 @@ type CatalogSnapshot = { products: Product[]; loading: boolean; error: string }
 const subscribers = new Set<() => void>()
 let catalogSnapshot: CatalogSnapshot = { products: [], loading: true, error: '' }
 let catalogRequested = false
-let catalogPending = false
+let catalogPending: Promise<void> | null = null
 
 function notifyCatalogSubscribers() {
   subscribers.forEach((subscriber) => subscriber())
@@ -107,24 +113,29 @@ function errorMessage(error: unknown): string {
   return 'No se pudo conectar con la API de productos.'
 }
 
-function loadCatalog(force = false) {
-  if (catalogPending || (!force && catalogRequested)) return
+function loadCatalog(force = false): Promise<void> {
+  if (catalogPending) return force ? catalogPending.then(() => loadCatalog(true)) : catalogPending
+  if (!force && catalogRequested) return Promise.resolve()
   catalogRequested = true
-  catalogPending = true
-  catalogSnapshot = { products: [], loading: true, error: '' }
+  catalogSnapshot = { ...catalogSnapshot, loading: true, error: '' }
   notifyCatalogSubscribers()
 
-  fetchProducts()
+  catalogPending = fetchProducts()
     .then((products) => {
       catalogSnapshot = { products, loading: false, error: '' }
       notifyCatalogSubscribers()
     })
     .catch((error: unknown) => {
       catalogRequested = false
-      catalogSnapshot = { products: [], loading: false, error: errorMessage(error) }
+      catalogSnapshot = { ...catalogSnapshot, loading: false, error: errorMessage(error) }
       notifyCatalogSubscribers()
     })
-    .finally(() => { catalogPending = false })
+    .finally(() => { catalogPending = null })
+  return catalogPending
+}
+
+export function refreshCatalog(): Promise<Product[] | null> {
+  return loadCatalog(true).then(() => catalogSnapshot.error ? null : catalogSnapshot.products)
 }
 
 export function useCatalogProducts() {
@@ -137,13 +148,13 @@ export function useCatalogProducts() {
     () => catalogSnapshot,
   )
 
-  useEffect(() => { loadCatalog() }, [])
+  useEffect(() => { void loadCatalog() }, [])
 
   return {
     ...state,
     retry: () => {
       catalogRequested = false
-      loadCatalog(true)
+      void loadCatalog(true)
     },
   }
 }

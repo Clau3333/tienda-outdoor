@@ -1,10 +1,12 @@
 export type AuthRole = 'Administrador' | 'Vendedor' | 'Cliente'
 
 export type AuthUser = {
+  id?: number
   run: string
   nombre: string
   apellidos: string
   correo: string
+  roles: AuthRole[]
   tipoUsuario: AuthRole
   fechaNacimiento?: string | null
   region?: string
@@ -36,7 +38,13 @@ type RequestOptions = {
   method?: string
 }
 
-const allowedRoles = new Set<AuthRole>(['Administrador', 'Vendedor', 'Cliente'])
+function normalizeRole(value: string): AuthRole | null {
+  const role = value.replace(/^ROLE_/, '').toUpperCase()
+  if (role === 'ADMINISTRADOR') return 'Administrador'
+  if (role === 'VENDEDOR') return 'Vendedor'
+  if (role === 'CLIENTE') return 'Cliente'
+  return null
+}
 
 function parseUser(value: unknown): AuthUser {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -49,13 +57,26 @@ function parseUser(value: unknown): AuthUser {
     || typeof row.nombre !== 'string'
     || typeof row.apellidos !== 'string'
     || typeof row.correo !== 'string'
-    || typeof row.tipoUsuario !== 'string'
-    || !allowedRoles.has(row.tipoUsuario as AuthRole)
+    || !Array.isArray(row.roles)
   ) {
     throw new AuthApiError('Respuesta de usuario inválida.', 502)
   }
 
-  return row as AuthUser
+  if (!row.roles.every((role) => typeof role === 'string')) {
+    throw new AuthApiError('Respuesta de usuario invÃ¡lida.', 502)
+  }
+  const rawRoles = row.roles as string[]
+  const roles = [...new Set(rawRoles.map(normalizeRole).filter((role): role is AuthRole => role !== null))]
+  if (!roles.length || roles.length !== rawRoles.length) {
+    throw new AuthApiError('Respuesta de usuario invÃ¡lida.', 502)
+  }
+  const tipoUsuario = (roles.includes('Administrador') ? 'Administrador'
+    : roles.includes('Vendedor') ? 'Vendedor' : roles[0]) as AuthRole
+  const profile = { ...row }
+  delete profile.accessToken
+  delete profile.tokenType
+  delete profile.expiresInSeconds
+  return { ...profile, roles, tipoUsuario } as AuthUser
 }
 
 async function responseError(response: Response): Promise<AuthApiError> {
@@ -67,7 +88,10 @@ async function responseError(response: Response): Promise<AuthApiError> {
   try {
     const body = await response.json() as Record<string, unknown>
     if (typeof body.message === 'string') message = body.message
+    else if (typeof body.mensaje === 'string') message = body.mensaje
+    else if (typeof body.detail === 'string') message = body.detail
     if (typeof body.code === 'string') code = body.code
+    else if (typeof body.codigo === 'string') code = body.codigo
   } catch {
     // Algunas respuestas HTTP no incluyen JSON.
   }
@@ -79,6 +103,7 @@ export function createAuthApi(fetcher: typeof fetch = fetch) {
   let csrfToken: string | null = null
   let csrfRequest: Promise<string> | null = null
   let refreshRequest: Promise<AuthUser> | null = null
+  let accessToken: string | null = null
 
   async function getCsrf(): Promise<string> {
     if (csrfToken) return csrfToken
@@ -109,6 +134,9 @@ export function createAuthApi(fetcher: typeof fetch = fetch) {
   async function send(path: string, options: RequestOptions = {}): Promise<Response> {
     const method = (options.method ?? 'GET').toUpperCase()
     const headers = new Headers(options.headers)
+    if (accessToken && (!path.startsWith('/api/auth/') || path === '/api/auth/me')) {
+      headers.set('Authorization', `Bearer ${accessToken}`)
+    }
 
     if (options.body && !headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json')
@@ -130,13 +158,17 @@ export function createAuthApi(fetcher: typeof fetch = fetch) {
       refreshRequest = (async () => {
         const response = await send('/api/auth/refresh', {
           method: 'POST',
-          csrf: false,
+          csrf: true,
         })
         if (!response.ok) {
+          accessToken = null
           csrfToken = null
           throw await responseError(response)
         }
 
+        // Refresh rota la cookie access, pero no devuelve el JWT nuevo en JSON.
+        // Descartar el Bearer anterior permite usar la cookie HttpOnly rotada.
+        accessToken = null
         return parseUser(await response.json())
       })().finally(() => {
         refreshRequest = null
@@ -174,12 +206,17 @@ export function createAuthApi(fetcher: typeof fetch = fetch) {
   return {
     request,
     async login(correo: string, contrasena: string) {
-      const user = parseUser(await json('/api/auth/login', {
+      const payload = await json<Record<string, unknown>>('/api/auth/login', {
         method: 'POST',
         csrf: true,
         retry401: false,
         body: JSON.stringify({ correo, contrasena }),
-      }))
+      })
+      if (typeof payload.accessToken !== 'string' || !payload.accessToken || payload.tokenType !== 'Bearer') {
+        throw new AuthApiError('La API no devolviÃ³ un access token Bearer vÃ¡lido.', 502)
+      }
+      const user = parseUser(payload)
+      accessToken = payload.accessToken
       csrfToken = null
       return user
     },
@@ -196,15 +233,18 @@ export function createAuthApi(fetcher: typeof fetch = fetch) {
     },
     refresh,
     async logout() {
-      await json('/api/auth/logout', {
-        method: 'POST',
-        csrf: true,
-        retry401: false,
-      })
-      csrfToken = null
+      try {
+        await json('/api/auth/logout', { method: 'POST', csrf: true, retry401: false })
+      } finally {
+        accessToken = null
+        csrfToken = null
+      }
     },
     clearCsrf() {
       csrfToken = null
+    },
+    clearAccessToken() {
+      accessToken = null
     },
   }
 }

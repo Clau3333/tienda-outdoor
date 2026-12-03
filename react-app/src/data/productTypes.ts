@@ -2,6 +2,7 @@ export type ProductColor = { nombre: string; color: string; imagen: string }
 
 export type Product = {
   id: string
+  productoId?: number
   nombre: string
   descripcion: string
   precio: number

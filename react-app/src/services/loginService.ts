@@ -20,9 +20,9 @@ export function createLoginService(api: Pick<AuthApi, 'login'>) {
       }
 
       const session = await api.login(email.trim().toLowerCase(), password)
-      const destination: LoginDestination = session.tipoUsuario === 'Administrador'
+      const destination: LoginDestination = session.roles.includes('Administrador')
         ? '/admin.html'
-        : session.tipoUsuario === 'Vendedor'
+        : session.roles.includes('Vendedor')
           ? '/vendedor.html'
           : '/index.html'
 

@@ -16,7 +16,7 @@ import { productosBase } from '../../src/data/products'
 import Contenido from '../../src/pages/Contenido'
 
 describe('EP2: entrega, permisos y pedidos', () => {
-  const client: SessionUser = { run: '111111111', nombre: 'María', apellidos: 'Pérez Soto', correo: 'maria@duoc.cl', tipoUsuario: 'Cliente' }
+  const client: SessionUser = { run: '111111111', nombre: 'María', apellidos: 'Pérez Soto', correo: 'maria@duoc.cl', roles: ['Cliente'], tipoUsuario: 'Cliente' }
   const admin: SessionUser = { ...client, correo: 'admin@duoc.cl', tipoUsuario: 'Administrador' }
   const delivery: Delivery = { ...emptyDelivery, nombre: 'María', apellidos: 'Pérez', correo: 'maria@duoc.cl', telefono: '912345678', metodo: 'retiro' }
   let mock: ReturnType<typeof createStorageMock>

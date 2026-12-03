@@ -1,8 +1,9 @@
-import { CatalogApiError, fetchProductById, fetchProducts } from '../../src/services/catalogApi'
+import { CatalogApiError, fetchProductById, fetchProducts, parseProduct, refreshCatalog } from '../../src/services/catalogApi'
 import type { Product } from '../../src/data/productTypes'
 
 const productoPrueba: Product = {
   id: 'chaqueta-cordillera',
+  productoId: 8,
   nombre: 'Chaqueta Cordillera',
   descripcion: 'Impermeable y respirable.',
   precio: 59990,
@@ -37,6 +38,21 @@ describe('API pública de catálogo', () => {
     fetchSpy.and.returnValue(Promise.resolve(response([])))
 
     await expectAsync(fetchProducts()).toBeResolvedTo([])
+  })
+
+  it('mantiene separados el ID público y productoId, y no inventa una correspondencia ausente', () => {
+    expect(parseProduct(productoPrueba)).toEqual(productoPrueba)
+    expect(() => parseProduct({ ...productoPrueba, productoId: '8' })).toThrowError(CatalogApiError)
+    const respuestaAnterior = { ...productoPrueba }
+    delete respuestaAnterior.productoId
+    expect(parseProduct(respuestaAnterior).productoId).toBeUndefined()
+  })
+
+  it('devuelve el stock del catálogo vuelto a consultar', async () => {
+    fetchSpy.and.returnValue(Promise.resolve(response([{ ...productoPrueba, stock: 6 }])))
+    const refreshed = await refreshCatalog()
+    expect(refreshed?.[0].productoId).toBe(8)
+    expect(refreshed?.[0].stock).toBe(6)
   })
 
   it('consulta el identificador público codificado en la ruta relativa', async () => {

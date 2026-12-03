@@ -14,12 +14,13 @@ function validUser(value: unknown): SessionUser {
   }
 
   const user = value as Record<string, unknown>
-  const validRole = ['Cliente', 'Administrador', 'Vendedor'].includes(String(user.tipoUsuario))
+  const validRole = Array.isArray(user.roles) && user.roles.length > 0
+    && user.roles.every((role) => ['Cliente', 'Administrador', 'Vendedor'].includes(String(role)))
   if (
     typeof user.nombre !== 'string'
     || typeof user.apellidos !== 'string'
     || typeof user.correo !== 'string'
-    || !validRole
+    || (!validRole && !['Cliente', 'Administrador', 'Vendedor'].includes(String(user.tipoUsuario)))
   ) {
     throw new Error('Respuesta de sesión inválida.')
   }

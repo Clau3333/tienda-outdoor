@@ -1,19 +1,44 @@
-# ALBEDO Outdoor · Evaluación Parcial 2
+# ALBEDO Outdoor — Evaluación Parcial 3 (DSY1104)
 
-Prototipo académico frontend: React, TypeScript, Vite, React Router y Bootstrap. Identidad original ALBEDO conservada. No existe backend, autenticación segura de producción ni cobro real.
+Frontend académico en React, TypeScript y Vite, integrado con el backend Spring Boot de ALBEDO. El backend y PostgreSQL se ejecutan por separado y no están incluidos en este repositorio. No hay pasarela de pago.
 
-## Ejecutar en Windows
+## Requisitos
 
-Requisitos: Node.js 24, npm y Chrome para navegación/Jasmine. Se verificó con las versiones instaladas registradas en el informe de pruebas. Desde la raíz:
+- Windows 10/11 de 64 bits.
+- Node.js 24.x y npm 11.x. El proyecto declara estos rangos en `react-app/package.json`.
+- Backend Spring Boot operativo en `http://localhost:18473` y su base PostgreSQL configurada.
+- Chrome solo para ejecutar las pruebas Jasmine/Karma y navegación.
+
+Comprobado en este equipo con Node `v24.22.1` y npm `11.19.1`.
+
+## Clonar, instalar y ejecutar en Windows
+
+Desde PowerShell:
 
 ```powershell
+git clone --branch react --single-branch https://github.com/Clau3333/tienda-outdoor.git
+Set-Location .\tienda-outdoor
 npm.cmd --prefix .\react-app ci
 npm.cmd --prefix .\react-app run dev -- --host 127.0.0.1
 ```
 
-Abrir la URL exacta que informa Vite. Si cambia el puerto, cambia el origen y los datos de localStorage. No abrir `index.html` mediante doble clic. El ZIP excluye `node_modules`: instalar desde el lockfile en el computador destino, con acceso de red autorizado.
+Abrir la URL que informa Vite. No abrir `index.html` mediante doble clic. Si se ejecuta desde otro puerto, el origen y su `localStorage` son distintos.
 
-## Verificar
+### Conexión al backend
+
+El frontend usa rutas relativas `/api`. En desarrollo, Vite las reenvía a `http://localhost:18473`. Para cambiar el host o puerto, copiar `react-app/.env.example` como `react-app/.env.local` y ajustar:
+
+```dotenv
+VITE_BACKEND_PROXY_TARGET=http://localhost:18473
+```
+
+`.env.local` está excluido de Git y del ZIP. Las variables `VITE_*` se incorporan al frontend público: no guardar contraseñas, tokens ni claves ahí. `VITE_BACKEND_PROXY_TARGET` contiene solo una URL de conexión. En producción, configurar el servidor web para reenviar `/api` al backend; el proxy de Vite funciona solo durante desarrollo.
+
+El frontend consume el catálogo, autenticación, administración de usuarios y boletas desde Spring. El checkout envía únicamente `{ items: [{ productoId, cantidad }] }`, confirma la compra usando la respuesta del servidor y conserva el carrito si recibe un error como HTTP 409 por stock. Para habilitarlo, el catálogo del backend debe exponer `productoId` numérico junto al `id` público string. El formulario visual de entrega no se envía ni se persiste: el contrato de boletas no contempla esos campos.
+
+Usar cuentas de prueba configuradas en la instancia académica del backend. El login heredado y algunos mocks conservan credenciales públicas de demostración; no corresponden a cuentas de Spring ni deben reutilizarse. El empaquetador omite además el archivo de perfil demostrativo obsoleto `react-app/src/data/demoAdministrator.ts`. No versionar credenciales reales ni datos personales.
+
+## Verificación
 
 ```powershell
 npm.cmd --prefix .\react-app run build
@@ -23,33 +48,21 @@ npm.cmd --prefix .\react-app test
 npm.cmd --prefix .\react-app run test:navigation
 ```
 
-Build incluye `tsc -b`. Jasmine define las pruebas, Karma las ejecuta en ChromeHeadless. Node es una suite distinta. Navegación utiliza Chrome instalado con un perfil temporal; no descarga navegadores. Los reportes generados quedan en `react-app/test-results/` y están ignorados. Si Chrome está instalado fuera de las rutas habituales, configurar `CHROME_BIN` a su ejecutable. No desactivar sus medidas de seguridad.
+Build incluye TypeScript. Jasmine/Karma usa ChromeHeadless; Node es una suite separada. Las pruebas de integración frontend usan mocks y no deben ejecutar compras ni eliminaciones sobre la base real. Los resultados generados quedan en `react-app/test-results/`, excluidos de Git y del ZIP.
 
-## Arquitectura y funciones
+## Contenido del proyecto y ZIP
 
-- `react-app/src/App.tsx`: rutas de tienda, contenido editorial, pedidos y gestión por rol; Header/Navbar/Footer compartidos.
-- `src/data/products.ts`: quince productos base, IDs, precios y variantes originales. `productRepository.ts` integra CRUD y persistencia con la interfaz.
-- `src/services/`: registro, login, carrito, checkout simulado, entrega y consulta/gestión de pedidos y usuarios.
-- `src/theme/`: tema compartido y sincronización entre pestañas del mismo origen.
-- `Sitio Old/`: páginas originales conservadas y accesibles bajo `/Sitio%20Old/`; el plugin `tools/legacySite.ts` las sirve en desarrollo y copia al build. No borrar mientras se verifica la equivalencia completa.
-- `docs/`: ERS V2, testing, ejecución en Duoc y defensa.
+- `react-app/`: frontend, `package.json`, `package-lock.json`, `.env.example`, código y pruebas.
+- `Sitio Old/`: páginas e imágenes heredadas que el plugin de Vite sirve y copia durante el build.
+- `docs/`: documentación académica conservada como antecedente; los documentos EP2 no sustituyen la rúbrica vigente de EP3.
+- `README.md` y `.gitignore` raíz.
 
-El catálogo permite búsqueda, categoría, orden y ofertas. Las ofertas son marcas de administración al precio publicado: no se inventan rebajas ni precios anteriores. El catálogo inicial no incluye ofertas marcadas. Para demostrar CRUD crear un producto temporal nuevo; no editar ni eliminar los quince originales.
+El ZIP de fuentes excluye `.git`, `node_modules`, `dist`, datos de pruebas generados, `.env.local`, archivos de continuidad personal y configuraciones privadas. Para generarlo no se requieren Python ni utilidades adicionales:
 
-## Demostración y persistencia
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\react-app\tools\prepare-delivery.ps1 -Zip .\entregas\ALBEDO-frontend-EP3.zip
+```
 
-Cuenta académica inicial: `admin@duoc.cl`, clave `Admin2026#`. Es una credencial pública de demostración ya existente, nunca utilizarla en servicios reales. El login no reemplaza una cuenta inicial previamente modificada. El registro público crea únicamente Cliente; el administrador puede crear/editar usuarios y asignar Vendedor. Usar datos ficticios.
+El script valida extensiones y nombres, busca rutas locales y patrones de secretos, excluye el perfil local obsoleto y comprueba cada archivo contra `INVENTARIO-SHA256.json`. Revisar el inventario y el ZIP antes de entregarlo; el análisis automático no garantiza que detecte todos los datos sensibles. La política de ejecución se sobreescribe solo para ese proceso de PowerShell; no se cambia la configuración persistente del equipo.
 
-Claves compatibles con el legado: `usuariosAlbedo`, `usuarioSesionAlbedo`, `productosAdminAlbedo`, `carritoAlbedo`, `ordenesAlbedo`, `albedo:theme:guest`. No borrar datos locales para solucionar un error sin respaldo y autorización. Datos JSON corruptos se notifican y no se sustituyen silenciosamente.
-
-El checkout solicita cliente, teléfono y entrega a domicilio o retiro; autocompleta los datos disponibles de una cuenta registrada. El rechazo conserva el carrito; la aprobación guarda la orden y después limpia el carrito. El reintento evita duplicar un intento ya guardado. No hay costo de envío ni impuestos adicionales simulados: el total corresponde a los productos mostrados. El formulario de contacto valida localmente, sin envío real.
-
-## Límites y entrega
-
-Roles, usuarios y órdenes viven en el navegador y pueden manipularse: la protección de navegación solo demuestra comportamiento académico. Producción requeriría servidor, autorización, contraseñas protegidas, sesiones, almacenamiento y pagos reales. No guardar datos personales o contraseñas reales.
-
-El despliegue debe servir el contenido de `react-app/dist` y resolver las rutas React a `index.html`, preservando las rutas de archivos de `Sitio Old`. Abrir la raíz del repositorio como el sitio HTML anterior ya no inicia React. Se debe verificar el alojamiento elegido antes de publicar.
-
-La fuente de requisitos EP2 de esta etapa es el encargo proporcionado por el usuario; el PDF oficial no está incluido. No se afirma una nota ni un porcentaje de rúbrica. El informe de aceptación distingue evidencia actual, limitaciones y verificaciones pendientes. No se realizaron commits ni integración con `main` durante la preparación.
-
-Para regenerar el paquete en un equipo con Python 3 disponible, ejecutar desde la raíz `python react-app/tools/prepare-delivery.py --zip entregas/ALBEDO-frontend-EP2.zip`, usando un nombre nuevo si ya existe. El script valida una lista de carpetas permitidas, rechaza archivos vacíos o nombres privados, comprueba patrones de privacidad y verifica el ZIP por SHA256. No reemplaza una revisión humana. `--snapshot` permite crear una copia fuente aislada en una carpeta nueva fuera del proyecto. Python se usa únicamente para preparar la entrega; no es dependencia del frontend.
+La versión compilada está en `react-app/dist`. El despliegue debe servir esas páginas, resolver las rutas React a `index.html`, conservar `/Sitio%20Old/` y configurar el proxy `/api` hacia el backend.

@@ -7,5 +7,7 @@ describe('Permisos de roles', () => {
     expect(roleAllows('Cliente', ['Cliente'])).toBeTrue()
     expect(roleAllows('Cliente', ['Administrador'])).toBeFalse()
     expect(roleAllows('Vendedor', ['Administrador'])).toBeFalse()
+    expect(roleAllows(['Cliente', 'Vendedor'], ['Vendedor'])).toBeTrue()
+    expect(roleAllows(['Cliente', 'Vendedor'], ['Administrador'])).toBeFalse()
   })
 })
